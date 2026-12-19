@@ -75,3 +75,32 @@ jobs:
             -c "quitall"
           test -s doc/tags
           rm -f doc/tags
+
+  nix:
+    name: Nix build and checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          enable_kvm: false
+          set_as_trusted_user: false
+
+      - name: Show Nix version
+        run: nix --version
+
+      - name: Evaluate flake
+        run: nix flake check --no-build --no-update-lock-file
+
+      - name: Build FIMLoom
+        run: nix build .#default --no-link --no-update-lock-file --print-build-logs
+
+      - name: Run flake checks
+        run: nix flake check --no-update-lock-file --print-build-logs
