@@ -1,4 +1,10 @@
 return function(t)
+  t.test("test harness is loaded from this checkout", function()
+    local source = debug.getinfo(t.test, "S").source
+    local expected = "@" .. vim.g.fimloom_test_root .. "/tests/helpers.lua"
+    t.assert_equal(source, expected)
+  end)
+
   t.test("plugin entry point loads once", function()
     t.assert_equal(vim.g.loaded_fimloom, 1)
 

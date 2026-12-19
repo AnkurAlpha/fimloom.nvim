@@ -1,4 +1,4 @@
-local harness = require("tests.helpers")
+local harness = dofile(vim.g.fimloom_test_root .. "/tests/helpers.lua")
 
 require("tests.unit.init_spec")(harness)
 require("tests.unit.config_spec")(harness)
