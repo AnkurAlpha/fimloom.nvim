@@ -176,10 +176,16 @@ return function(t)
     local previous = vim.api.nvim_get_current_buf()
     vim.cmd("checkhealth fimloom")
     local health_buffer = vim.api.nvim_get_current_buf()
-    local output = table.concat(vim.api.nvim_buf_get_lines(health_buffer, 0, -1, false), "\n")
+    local output = ""
+    local ready = vim.wait(5000, function()
+      if not vim.api.nvim_buf_is_valid(health_buffer) then
+        return false
+      end
 
-    assert(output:find("FIMLoom.nvim", 1, true), output)
-    assert(output:find("setup has not run", 1, true), output)
+      output = table.concat(vim.api.nvim_buf_get_lines(health_buffer, 0, -1, false), "\n")
+      return output:find("FIMLoom.nvim", 1, true) ~= nil
+        and output:find("setup has not run", 1, true) ~= nil
+    end, 10)
 
     if health_buffer ~= previous and vim.api.nvim_buf_is_valid(health_buffer) then
       vim.api.nvim_buf_delete(health_buffer, { force = true })
@@ -187,5 +193,9 @@ return function(t)
     if vim.api.nvim_buf_is_valid(previous) then
       vim.api.nvim_set_current_buf(previous)
     end
+
+    assert(ready, "Timed out waiting for FIMLoom health report: " .. output)
+    assert(output:find("FIMLoom.nvim", 1, true), output)
+    assert(output:find("setup has not run", 1, true), output)
   end)
 end
