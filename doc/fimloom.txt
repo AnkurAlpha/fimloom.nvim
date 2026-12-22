@@ -571,6 +571,18 @@ Always begin with: >vim
     :checkhealth fimloom
 <
 
+NIX AND NIXVIM ~
+
+Use `:echo executable('curl')` and `:echo exepath('curl')` inside Neovim.
+For the FIMLoom Nixvim module, enable `plugins.fimloom.enable`; manual
+configurations need the plugin, curl in `extraPackages`, and one setup call.
+Check `:lua print(require("fimloom").is_configured())` after loading.
+For managed startup, check `server.command`'s executable in Neovim or use its
+Nix store path. Match the endpoint port and the server's model configuration.
+A passing `nix flake check` uses a mocked health probe. Test a real completion
+with a running backend separately. See the README for Nix revision and
+Git-flake file checks.
+
 COMMAND MISSING ~
 
 With lazy.nvim, enter Insert mode, add `cmd = "FIMLoom"`, or execute:

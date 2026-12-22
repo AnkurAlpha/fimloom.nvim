@@ -784,6 +784,45 @@ process, and error metadata, so review them before sharing.
 
 ## Troubleshooting
 
+### Nix and Nixvim
+
+Start in Neovim with `:FIMLoom status` and `:checkhealth fimloom`.
+
+| Symptom | Check |
+| --- | --- |
+| curl missing | Run `:echo executable('curl')` and `:echo exepath('curl')` in Neovim. A result of `0` means Neovim cannot execute it. With the independent module enabled, curl is added to `extraPackages`. For a manual setup, add `pkgs.curl` to Nixvim's `extraPackages`, rebuild and launch the generated Neovim. |
+| `:FIMLoom` is unknown or setup has not run | Confirm the plugin is in `extraPlugins` or `plugins.fimloom.enable = true` is set in the Nixvim module scope. With lazy.nvim, load the plugin first. Once loaded, run `:lua print(require("fimloom").is_configured())`. If false, check the generated configuration for one `setup()` call or enable the independent module. Inspect `:messages` for Lua errors. |
+| Server unreachable | Compare `opts.endpoint` or `settings.endpoint` with the server's listening host and port. Probe Ollama with `curl -fsS http://127.0.0.1:11434/api/tags` or llama.cpp with `curl -fsS http://127.0.0.1:8012/health`, substituting your port. A llama.cpp 503 can mean the model is still loading. A connection failure concerns the backend; a loaded plugin can still report it. |
+| Model or FIM errors | For Ollama, run `ollama list` and use the exact installed name. The Qwen Modelfile in the Ollama quick start supplies a suffix-aware FIM template. For llama.cpp, verify the server's `--model` points to the intended readable GGUF and the endpoint exposes `/infill`. Qwen2.5-Coder uses the default FIM order; Mellum needs `--spm-infill`. See the provider quick starts above. |
+| Managed executable missing | Check `:echo executable('llama-server')` or the executable named in `server.command[1]` in Neovim. Use a non-empty argv list and an executable Nix store path or add the server package to `extraPackages`. Match the command's port to `endpoint`. The plugin does not install the server or model. |
+| Nixvim/Nixpkgs mismatch | Check `nix flake metadata --no-update-lock-file` in your configuration and inspect the locked Nixvim and Nixpkgs revisions. The module uses Nixvim's Lua serializer. Compare with the pinned Nixvim check below and pass the intended `pkgs` through `nixpkgs.pkgs` in standalone Nixvim. Review lock changes before updating inputs. |
+| File missing from a Git flake | Run `git status --short --untracked-files=all` and `git ls-files -- path/to/file.nix`. Git flakes omit untracked files. After reviewing the file, use `git add --intent-to-add -- path/to/file.nix` to make it visible for a local build. |
+
+A passing flake check builds the packaged-plugin smoke test with a mocked
+health probe. It does not establish that a real model can complete code.
+To test that separately, start the intended backend, configure its endpoint
+and model, open a normal code buffer and request a completion in Insert mode.
+Check the visible suggestion and acceptance mapping. A working package can
+still report an unavailable backend.
+
+Developer checks from the FIMLoom repository root
+
+```sh
+nix flake check --print-build-logs --no-update-lock-file
+nix build .#default --no-link --print-build-logs --no-update-lock-file
+stylua --check lua plugin tests
+nvim --headless --clean -u tests/minimal_init.lua -l tests/run.lua
+git diff --check
+```
+
+For the pinned Nixvim module check, run
+
+```sh
+nix build --impure --no-link --print-build-logs --expr 'import ./nix/nixvim-checks.nix {
+  nixvim = builtins.getFlake "github:nix-community/nixvim/a147e2f72d833e2b5f3e02201828678b8f988435";
+}'
+```
+
 Start with:
 
 ```vim
@@ -815,49 +854,85 @@ curl http://127.0.0.1:11434/api/tags
 curl http://127.0.0.1:8012/health
 ```
 
-### Standalone Nixvim module
+### Independent Nixvim module
 
-FIMLoom exports an independent module at `nixvimModules.default`. It is maintained
-in this repository and is not an upstream Nixvim plugin module.
+FIMLoom exports `nixvimModules.default` from this flake. It is maintained
+here independently of any module that may be added to upstream Nixvim.
 
-For a Nixvim configuration inside Home Manager or NixOS, import the module into
-the Nixvim namespace. This example assumes the flake input is named `fimloom`
-and `inputs` is passed to the module.
+The module provides these options under `plugins.fimloom`.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `enable` | `false` | Enable the plugin, curl and one setup call. |
+| `settings` | `{}` | Attribute set passed to FIMLoom's Lua `setup()`. |
+| `package` | `pkgs.callPackage ./package.nix {}` in the module | Override the plugin derivation. |
+
+For standalone Nixvim, add the module to the `modules` list passed to
+`nixvim.lib.evalNixvim`. This fragment assumes `inputs`, `system` and `pkgs`
+are bound as in the standalone flake example above.
 
 ```nix
-programs.nixvim = {
-  imports = [ inputs.fimloom.nixvimModules.default ];
-  plugins.fimloom = {
-    enable = true;
-    settings = {
-      completion.debounce_ms = 321;
-      server.auto_start = false;
+modules = [
+  inputs.fimloom.nixvimModules.default
+  {
+    nixpkgs.pkgs = pkgs;
+    plugins.fimloom = {
+      enable = true;
+      settings = {
+        completion.debounce_ms = 321;
+        completion.context.filetypes.allow = [ "lua" "nix" ];
+        server.auto_start = false;
+      };
     };
-    # Optional package override
-    # package = pkgs.callPackage ./my-fimloom-package.nix { };
-  };
+  }
+];
+```
+
+For Home Manager or the NixOS Nixvim integration, put the import and
+`plugins.fimloom` options inside `programs.nixvim`. Pass `inputs` to the
+enclosing module through the relevant module system's special arguments.
+
+To override the package, set `plugins.fimloom.package` to a plugin derivation.
+The package-override test in `nix/nixvim-checks.nix` uses this derivation:
+
+```nix
+# In nix/nixvim-checks.nix, relative to nix/
+defaultPackage = pkgs.callPackage ./package.nix { };
+overridePackage = defaultPackage.overrideAttrs (_: {
+  pname = "fimloom-test-override";
+});
+```
+
+The override case passes that derivation to the module as follows:
+
+```nix
+plugins.fimloom = {
+  enable = true;
+  package = overridePackage;
 };
 ```
 
-For standalone Nixvim, put the module in the `modules` list and set
-`plugins.fimloom` directly. Enabling it adds the selected package, puts curl on
-Neovim's PATH, and generates one setup call. No server or model is installed.
-FIMLoom may still probe the configured endpoint when enabled.
+In your configuration, use your own plugin derivation for that option.
 
-The manual `extraPlugins` and `extraConfigLua` approach remains useful for a
-one-off configuration. Add curl through `extraPackages` in that case. Use one
-approach per configuration to avoid calling setup twice.
+The module adds `pkgs.curl` to `extraPackages` and serializes `settings` into
+one `extraConfigLua` setup call. Do not also add FIMLoom through
+`extraPlugins` or another setup call. The server and model are managed
+separately. See the backend instructions above for model and endpoint setup.
 
-The optional check targets Nixvim 26.05 at
-`a147e2f72d833e2b5f3e02201828678b8f988435`. It evaluates disabled, enabled,
-settings and package-override configurations and launches each with a mocked
-health probe. Run from the repository root on x86_64-linux.
+The check below targets Nixvim 26.05 at
+`a147e2f72d833e2b5f3e02201828678b8f988435`. It builds and launches disabled,
+enabled, settings and package-override cases with a mocked health probe.
+The settings test also supplies a dummy command with `auto_start = false`.
+Run from the repository root on x86_64-linux.
 
 ```bash
-nix build --impure --no-link --expr 'import ./nix/nixvim-checks.nix {
+nix build --impure --no-link --print-build-logs --expr 'import ./nix/nixvim-checks.nix {
   nixvim = builtins.getFlake "github:nix-community/nixvim/a147e2f72d833e2b5f3e02201828678b8f988435";
 }'
 ```
+
+The manual `extraPlugins` and `extraConfigLua` approach remains available.
+Add curl through `extraPackages` if using that approach.
 
 ## Development
 
