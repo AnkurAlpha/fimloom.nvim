@@ -95,6 +95,44 @@ trigger lets `:FIMLoom ...` load the plugin before the first Insert-mode entry.
 When the plugin is lazy-loaded, run `:FIMLoom status` or enter Insert mode
 before using `:checkhealth fimloom`.
 
+### Nix overlay
+
+The flake exports `overlays.default`, which adds
+`pkgs.vimPlugins.fimloom-nvim` while preserving the existing `vimPlugins`
+entries. The package currently targets `x86_64-linux`.
+
+For a standalone Nixvim flake, use the inputs and system from the example
+below and import Nixpkgs with the overlay in the `outputs` let binding
+
+```nix
+pkgs = import nixvim.inputs.nixpkgs {
+  inherit system;
+  overlays = [ inputs.fimloom.overlays.default ];
+};
+```
+
+In the Nixvim `modules` list, use a module like the following in place of
+the manual FIMLoom module. It uses the same `pkgs` instance and calls setup once.
+
+```nix
+{ pkgs, ... }: {
+  extraPlugins = [ pkgs.vimPlugins.fimloom-nvim ];
+  extraPackages = [ pkgs.curl ];
+  extraConfigLua = ''
+    require("fimloom").setup({ server = { auto_start = false } })
+  '';
+}
+```
+
+The overlay only provides the plugin package. See the backend instructions
+below for the separately managed server and model. You can also import
+`inputs.fimloom.nixvimModules.default` directly as described below, without
+using the overlay. Enable only one setup path.
+
+Run `nix flake check --print-build-logs` in the FIMLoom checkout to build
+the overlay smoke check. It checks the existing plugin set and runs the
+packaged-plugin smoke test without a server or model.
+
 ### Nixvim with the FIMLoom flake
 
 FIMLoom exports `packages.x86_64-linux.default` and `fimloom-nvim` from its own
