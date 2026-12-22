@@ -95,6 +95,121 @@ trigger lets `:FIMLoom ...` load the plugin before the first Insert-mode entry.
 When the plugin is lazy-loaded, run `:FIMLoom status` or enter Insert mode
 before using `:checkhealth fimloom`.
 
+### Nixvim with the FIMLoom flake
+
+FIMLoom exports `packages.x86_64-linux.default` and `fimloom-nvim` from its own
+flake. The following standalone Nixvim example uses the default package. The
+pinned inputs and module pattern were used for the NIX-41 smoke test on
+x86_64-linux. Put the two files in a new directory to try them without changing
+your working configuration.
+
+Create `flake.nix`
+
+```nix
+{
+  inputs.fimloom.url = "github:AnkurAlpha/fimloom.nvim/b60f05f16be4dff5a86ac599014f7be2a19cb7a1";
+  inputs.nixvim.url = "github:nix-community/nixvim/a147e2f72d833e2b5f3e02201828678b8f988435";
+
+  outputs = inputs@{ nixvim, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixvim.inputs.nixpkgs { inherit system; };
+      evaluated = nixvim.lib.evalNixvim {
+        inherit system;
+        modules = [
+          { nixpkgs.pkgs = pkgs; }
+          (import ./fimloom-nixvim.nix { inherit (inputs) fimloom; })
+        ];
+      };
+    in {
+      packages.${system}.default = evaluated.config.build.package;
+    };
+}
+```
+
+Create `fimloom-nixvim.nix` beside it
+
+```nix
+{ fimloom }:
+{ pkgs, ... }:
+let
+  system = pkgs.stdenv.hostPlatform.system;
+in {
+  extraPlugins = [ (fimloom.packages.${system}.default or
+    (throw "FIMLoom does not export a package for ${system}")) ];
+  extraPackages = [ pkgs.curl ];
+  extraConfigLua = ''
+    require("fimloom").setup({
+      server = { auto_start = false },
+    })
+  '';
+}
+```
+
+`inputs@{ ... }` binds the flake inputs in `outputs`. The import passes
+`fimloom` to the outer function, which returns a Nixvim module. Nixvim supplies
+`pkgs` to that module. `extraPlugins`, `extraPackages`, and `extraConfigLua`
+belong in the Nixvim module scope. This example calls `setup()` once. If your
+existing configuration already sets up FIMLoom, remove that setup before
+enabling this example.
+
+From the new directory, build and launch the generated configuration
+
+```sh
+nix flake lock
+nix build .#default --no-link --print-build-logs
+nvim_path=$(nix build .#default --no-link --print-out-paths)
+"$nvim_path/bin/nvim"
+```
+
+In Neovim, use `:FIMLoom status` and `:checkhealth fimloom`. The smoke test
+verified setup, the command, curl and a single runtime module. Without a
+configured backend and model, health may report errors.
+
+#### Connect a backend
+
+The plugin, inference server and model are separate. Installing the plugin
+does not install or start a server or download a model. Follow the model
+download and checksum instructions below. For the tested llama.cpp route,
+start `llama-server` in a separate terminal with the GGUF file
+
+```sh
+nix shell nixpkgs#llama-cpp --command llama-server \
+  --model "$HOME/.local/share/fimloom/models/qwen2.5-coder-7b-q4_k_m.gguf" \
+  --host 127.0.0.1 --port 9012 --ctx-size 4096 --n-gpu-layers 0 --no-warmup
+```
+
+After the server reports ready, replace the existing `extraConfigLua` block
+with the following and rebuild. The longer timeout and small generation limit
+were used for the CPU completion test. Press F8 in Insert mode to request a
+completion, then Tab to accept the suggestion.
+
+```nix
+  extraConfigLua = ''
+    require("fimloom").setup({
+      provider = "llamacpp",
+      endpoint = "http://127.0.0.1:9012",
+      model = "qwen2.5-coder-7b-q4_k_m.gguf",
+      server = { auto_start = false },
+      transport = { request_timeout_ms = 180000 },
+      completion = { auto_trigger = false, generation = { max_tokens = 32 } },
+    })
+    vim.keymap.set("i", "<F8>", function() require("fimloom").complete() end)
+  '';
+```
+
+For llama.cpp, `--model` takes the GGUF file path and the running server
+loads that file. The FIMLoom `model` value here is the name used in the test.
+For Ollama, `model` must be the installed Ollama model name, such as
+`qwen2.5-coder:7b-fimloom` after creating it with the Modelfile below.
+Set `provider = "ollama"` and use the Ollama endpoint, normally
+`http://127.0.0.1:11434`. Keep `server.auto_start = false` when using an
+already-running server.
+
+The NIX-42 live test used llama.cpp 9190 with the Qwen2.5-Coder-7B Q4_K_M
+GGUF on CPU. The live settings were tested in the generated Neovim session.
+Rebuild after changing the module to make them persistent.
+
 ## Recommended model
 
 The recommended model is `qwen2.5-coder-7b-q4_k_m.gguf`, a Q4_K_M GGUF
@@ -660,6 +775,50 @@ Native probes useful outside Neovim:
 ```sh
 curl http://127.0.0.1:11434/api/tags
 curl http://127.0.0.1:8012/health
+```
+
+### Standalone Nixvim module
+
+FIMLoom exports an independent module at `nixvimModules.default`. It is maintained
+in this repository and is not an upstream Nixvim plugin module.
+
+For a Nixvim configuration inside Home Manager or NixOS, import the module into
+the Nixvim namespace. This example assumes the flake input is named `fimloom`
+and `inputs` is passed to the module.
+
+```nix
+programs.nixvim = {
+  imports = [ inputs.fimloom.nixvimModules.default ];
+  plugins.fimloom = {
+    enable = true;
+    settings = {
+      completion.debounce_ms = 321;
+      server.auto_start = false;
+    };
+    # Optional package override
+    # package = pkgs.callPackage ./my-fimloom-package.nix { };
+  };
+};
+```
+
+For standalone Nixvim, put the module in the `modules` list and set
+`plugins.fimloom` directly. Enabling it adds the selected package, puts curl on
+Neovim's PATH, and generates one setup call. No server or model is installed.
+FIMLoom may still probe the configured endpoint when enabled.
+
+The manual `extraPlugins` and `extraConfigLua` approach remains useful for a
+one-off configuration. Add curl through `extraPackages` in that case. Use one
+approach per configuration to avoid calling setup twice.
+
+The optional check targets Nixvim 26.05 at
+`a147e2f72d833e2b5f3e02201828678b8f988435`. It evaluates disabled, enabled,
+settings and package-override configurations and launches each with a mocked
+health probe. Run from the repository root on x86_64-linux.
+
+```bash
+nix build --impure --no-link --expr 'import ./nix/nixvim-checks.nix {
+  nixvim = builtins.getFlake "github:nix-community/nixvim/a147e2f72d833e2b5f3e02201828678b8f988435";
+}'
 ```
 
 ## Development

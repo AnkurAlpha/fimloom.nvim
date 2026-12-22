@@ -28,6 +28,8 @@
         touch "$out"
       '';
 
+      nixvimModules.default = import ./nix/nixvim.nix;
+
       packages.${system} = {
         default = fimloom;
         fimloom-nvim = fimloom;
