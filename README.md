@@ -7,6 +7,13 @@ llama.cpp endpoint, then previews the result as non-editing ghost text. It is
 designed for local inference: no account, API key, cloud service, telemetry, or
 automatic model download is required.
 
+**Nix users:** FIMLoom is now available in Nixpkgs as
+`pkgs.vimPlugins.fimloom-nvim` ([Nixpkgs PR #606594 — merged](https://github.com/NixOS/nixpkgs/pull/606594#event-40500137993)).
+The native Nixvim module is still awaiting upstream acceptance
+([Nixvim PR #4603 — open](https://github.com/nix-community/nixvim/pull/4603)).
+For now, we recommend installing the [Nixpkgs package](#nixpkgs-recommended-for-nix-users)
+and loading it in your Neovim configuration.
+
 > [!IMPORTANT]
 > FIMLoom is an early project. The `v0.1.x` API focuses on one job—fast,
 > cancellable fill-in-the-middle completion—and intentionally excludes chat,
@@ -95,9 +102,54 @@ trigger lets `:FIMLoom ...` load the plugin before the first Insert-mode entry.
 When the plugin is lazy-loaded, run `:FIMLoom status` or enter Insert mode
 before using `:checkhealth fimloom`.
 
+### Nixpkgs (recommended for Nix users)
+
+FIMLoom is packaged in upstream Nixpkgs as `vimPlugins.fimloom-nvim` and is
+available on `nixos-unstable`. Older stable channels or pinned Nixpkgs revisions
+may not yet contain it. To build just the package from the unstable branch:
+
+```sh
+nix build 'github:NixOS/nixpkgs/nixos-unstable#vimPlugins.fimloom-nvim' --no-link
+```
+
+If your Nixpkgs revision already includes FIMLoom, use the package directly
+instead of adding the FIMLoom overlay or fetching the source yourself. While the
+native Nixvim module is pending, add it to your existing Nixvim configuration
+as follows (inside the `programs.nixvim` scope for Home Manager or NixOS):
+
+```nix
+{ pkgs, ... }: {
+  extraPlugins = [ pkgs.vimPlugins.fimloom-nvim ];
+  extraPackages = [ pkgs.curl ];
+  extraConfigLua = ''
+    require("fimloom").setup({
+      provider = "ollama",
+      endpoint = "http://127.0.0.1:11434",
+      model = "qwen2.5-coder:7b-fimloom",
+      server = { auto_start = false },
+    })
+  '';
+}
+```
+
+This does not require the pending upstream `plugins.fimloom` module. In a
+regular Home Manager Neovim configuration, add the same package to
+`programs.neovim.plugins` and call `setup()` in your Lua configuration.
+
+If your pinned Nixpkgs revision predates the package, use the standalone
+FIMLoom flake package or overlay described below rather than updating your
+entire system just for the plugin. The independently maintained Nixvim module
+exported by FIMLoom is also available as an opt-in alternative. Enable only one
+installation/setup path.
+
+Ollama or llama.cpp and the model are managed separately; follow the
+[recommended model](#recommended-model) and [Ollama quick start](#ollama-quick-start)
+sections below.
+
 ### Nix overlay
 
-The flake exports `overlays.default`, which adds
+For Nixpkgs revisions that predate the upstream package, the flake exports
+`overlays.default`, which adds
 `pkgs.vimPlugins.fimloom-nvim` while preserving the existing `vimPlugins`
 entries. The package currently targets `x86_64-linux`.
 
