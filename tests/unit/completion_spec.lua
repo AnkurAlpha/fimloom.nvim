@@ -124,59 +124,59 @@ return function(t)
   end)
 
   t.test("disabling completion cancels a pending Ollama model load", function()
-    with_runtime({ provider = "ollama", model = "local-coder" }, { "value = " }, function(
-      _,
-      window,
-      fake
+    with_runtime(
+      { provider = "ollama", model = "local-coder" },
+      { "value = " },
+      function(_, window, fake)
+        vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
+        assert(completion.trigger({ manual = true }))
+        completion.shutdown()
+        t.assert_equal(fake.preloads[1].handle.cancelled, true)
+        fake.preloads[1].callback({ ok = true })
+        vim.wait(30, function()
+          return false
+        end, 5)
+        t.assert_equal(#fake.calls, 0)
+      end
     )
-      vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
-      assert(completion.trigger({ manual = true }))
-      completion.shutdown()
-      t.assert_equal(fake.preloads[1].handle.cancelled, true)
-      fake.preloads[1].callback({ ok = true })
-      vim.wait(30, function()
-        return false
-      end, 5)
-      t.assert_equal(#fake.calls, 0)
-    end)
   end)
 
   t.test("cursor movement while Ollama loads never sends stale editor context", function()
-    with_runtime({ provider = "ollama", model = "local-coder" }, { "value = " }, function(
-      _,
-      window,
-      fake
+    with_runtime(
+      { provider = "ollama", model = "local-coder" },
+      { "value = " },
+      function(_, window, fake)
+        vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
+        assert(completion.trigger({ manual = true }))
+        vim.api.nvim_win_set_cursor(window, { 1, 0 })
+        completion._on_cursor_moved()
+        t.assert_equal(completion.status().active_request_id, nil)
+        t.assert_equal(fake.preloads[1].handle.cancelled, false)
+        fake.preloads[1].callback({ ok = true })
+        vim.wait(30, function()
+          return false
+        end, 5)
+        t.assert_equal(#fake.calls, 0)
+      end
     )
-      vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
-      assert(completion.trigger({ manual = true }))
-      vim.api.nvim_win_set_cursor(window, { 1, 0 })
-      completion._on_cursor_moved()
-      t.assert_equal(completion.status().active_request_id, nil)
-      t.assert_equal(fake.preloads[1].handle.cancelled, false)
-      fake.preloads[1].callback({ ok = true })
-      vim.wait(30, function()
-        return false
-      end, 5)
-      t.assert_equal(#fake.calls, 0)
-    end)
   end)
 
   t.test("failed Ollama model loading can be retried", function()
-    with_runtime({ provider = "ollama", model = "local-coder" }, { "value = " }, function(
-      _,
-      window,
-      fake
+    with_runtime(
+      { provider = "ollama", model = "local-coder" },
+      { "value = " },
+      function(_, window, fake)
+        vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
+        assert(completion.trigger())
+        fake.preloads[1].callback({ ok = false, error = { kind = "http", message = "unavailable" } })
+        wait_for(function()
+          return completion.status().active_request_id == nil
+        end)
+        t.assert_equal(#fake.calls, 0)
+        assert(completion.trigger())
+        t.assert_equal(#fake.preloads, 2)
+      end
     )
-      vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
-      assert(completion.trigger())
-      fake.preloads[1].callback({ ok = false, error = { kind = "http", message = "unavailable" } })
-      wait_for(function()
-        return completion.status().active_request_id == nil
-      end)
-      t.assert_equal(#fake.calls, 0)
-      assert(completion.trigger())
-      t.assert_equal(#fake.preloads, 2)
-    end)
   end)
 
   t.test("manual completion renders and accepts provider text", function()

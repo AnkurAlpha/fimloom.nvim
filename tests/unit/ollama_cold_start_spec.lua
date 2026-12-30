@@ -37,16 +37,22 @@ return function(t)
       vim.api.nvim_buf_set_lines(buffer, 0, -1, false, { "value = " })
       vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
       assert(completion._on_text_changed())
-      assert(vim.wait(2000, function()
-        return #server.requests == 1
-      end, 5), "model preload did not reach the server")
+      assert(
+        vim.wait(2000, function()
+          return #server.requests == 1
+        end, 5),
+        "model preload did not reach the server"
+      )
 
       vim.api.nvim_buf_set_text(buffer, 0, #"value = ", 0, #"value = ", { "x" })
       vim.api.nvim_win_set_cursor(window, { 1, #"value = x" })
       assert(completion._on_text_changed())
-      assert(vim.wait(1000, function()
-        return not completion.status().debounce_pending
-      end, 5), "replacement request was not scheduled")
+      assert(
+        vim.wait(1000, function()
+          return not completion.status().debounce_pending
+        end, 5),
+        "replacement request was not scheduled"
+      )
       t.assert_equal(#server.requests, 1)
 
       assert(vim.wait(3000, render.has_suggestion, 5), "completion was not rendered")
@@ -62,9 +68,12 @@ return function(t)
 
       -- After an idle unload, the next request must initiate another preload.
       assert(completion.trigger({ manual = true }))
-      assert(vim.wait(3000, function()
-        return #server.requests == 4 and render.has_suggestion()
-      end, 5), "a later model load and completion did not finish")
+      assert(
+        vim.wait(3000, function()
+          return #server.requests == 4 and render.has_suggestion()
+        end, 5),
+        "a later model load and completion did not finish"
+      )
       t.assert_equal(vim.json.decode(server.requests[3].body).prompt, nil)
     end, debug.traceback)
 
