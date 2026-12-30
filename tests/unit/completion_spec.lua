@@ -8,7 +8,18 @@ return function(t)
   local function fake_provider()
     local fake = {
       calls = {},
+      preloads = {},
     }
+
+    function fake.preload(_, callback)
+      local handle = { cancelled = false }
+      function handle:cancel()
+        self.cancelled = true
+        return true
+      end
+      fake.preloads[#fake.preloads + 1] = { callback = callback, handle = handle }
+      return handle
+    end
 
     function fake.complete(captured, _, callback)
       local handle = {
@@ -79,6 +90,94 @@ return function(t)
     local completed = vim.wait(1000, predicate, 5)
     assert(completed, message or "scheduled completion work did not finish")
   end
+
+  t.test("Ollama model load survives typing and completes the newest context", function()
+    with_runtime({
+      provider = "ollama",
+      model = "local-coder",
+      completion = { debounce_ms = 10 },
+    }, { "value = " }, function(buffer, window, fake)
+      vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
+      assert(completion.trigger({ manual = true }))
+      t.assert_equal(#fake.preloads, 1)
+      t.assert_equal(#fake.calls, 0)
+
+      vim.api.nvim_buf_set_text(buffer, 0, #"value = ", 0, #"value = ", { "x" })
+      vim.api.nvim_win_set_cursor(window, { 1, #"value = x" })
+      assert(completion._on_text_changed())
+      wait_for(function()
+        return not completion.status().debounce_pending
+      end)
+      t.assert_equal(#fake.preloads, 1)
+      t.assert_equal(fake.preloads[1].handle.cancelled, false)
+      t.assert_equal(#fake.calls, 0)
+
+      fake.preloads[1].callback({ ok = true })
+      wait_for(function()
+        return #fake.calls == 1
+      end)
+      t.assert_equal(fake.calls[1].context.prefix, "value = x")
+      fake.calls[1].callback({ ok = true, text = " + 1" })
+      wait_for(render.has_suggestion)
+      t.assert_equal(render.get().text, " + 1")
+    end)
+  end)
+
+  t.test("disabling completion cancels a pending Ollama model load", function()
+    with_runtime(
+      { provider = "ollama", model = "local-coder" },
+      { "value = " },
+      function(_, window, fake)
+        vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
+        assert(completion.trigger({ manual = true }))
+        completion.shutdown()
+        t.assert_equal(fake.preloads[1].handle.cancelled, true)
+        fake.preloads[1].callback({ ok = true })
+        vim.wait(30, function()
+          return false
+        end, 5)
+        t.assert_equal(#fake.calls, 0)
+      end
+    )
+  end)
+
+  t.test("cursor movement while Ollama loads never sends stale editor context", function()
+    with_runtime(
+      { provider = "ollama", model = "local-coder" },
+      { "value = " },
+      function(_, window, fake)
+        vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
+        assert(completion.trigger({ manual = true }))
+        vim.api.nvim_win_set_cursor(window, { 1, 0 })
+        completion._on_cursor_moved()
+        t.assert_equal(completion.status().active_request_id, nil)
+        t.assert_equal(fake.preloads[1].handle.cancelled, false)
+        fake.preloads[1].callback({ ok = true })
+        vim.wait(30, function()
+          return false
+        end, 5)
+        t.assert_equal(#fake.calls, 0)
+      end
+    )
+  end)
+
+  t.test("failed Ollama model loading can be retried", function()
+    with_runtime(
+      { provider = "ollama", model = "local-coder" },
+      { "value = " },
+      function(_, window, fake)
+        vim.api.nvim_win_set_cursor(window, { 1, #"value = " })
+        assert(completion.trigger())
+        fake.preloads[1].callback({ ok = false, error = { kind = "http", message = "unavailable" } })
+        wait_for(function()
+          return completion.status().active_request_id == nil
+        end)
+        t.assert_equal(#fake.calls, 0)
+        assert(completion.trigger())
+        t.assert_equal(#fake.preloads, 2)
+      end
+    )
+  end)
 
   t.test("manual completion renders and accepts provider text", function()
     with_runtime({}, { "local answer = " }, function(buffer, window, fake)

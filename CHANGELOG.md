@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep Ollama model loading alive while typing replaces stale completion
+  requests, then complete the latest valid context. Reload after idle unloads
+  without requiring a manual `ollama run`.
+
 ## [0.2.1] - 2026-09-05
 
 ### Fixed

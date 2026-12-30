@@ -16,6 +16,7 @@ local dependencies = default_dependencies
 local runtime_config
 local debounce_timer
 local active_request
+local active_preload
 local augroup
 local mappings = {}
 local handled_change
@@ -47,6 +48,14 @@ local function cancel_request()
     pcall(request.handle.cancel, request.handle)
   end
   return true
+end
+
+local function cancel_preload()
+  local request = active_preload
+  active_preload = nil
+  if request and request.handle and type(request.handle.cancel) == "function" then
+    pcall(request.handle.cancel, request.handle)
+  end
 end
 
 ---Normalize and validate provider completion text.
@@ -114,6 +123,80 @@ local function finish_request(request_id, captured, response)
   dependencies.render.show(captured, text)
 end
 
+local function dispatch_request(record)
+  if active_request ~= record then
+    return false, "completion request was superseded"
+  end
+
+  if not dependencies.context.is_current(record.context) then
+    active_request = nil
+    return false, "completion context changed"
+  end
+
+  record.waiting_for_model = false
+  local ok, handle_or_error = pcall(
+    dependencies.providers.complete,
+    record.context,
+    runtime_config,
+    function(response)
+      vim.schedule(function()
+        finish_request(record.id, record.context, response)
+      end)
+    end
+  )
+
+  if not ok then
+    if active_request == record then
+      active_request = nil
+    end
+    log.notify(
+      "completion:start",
+      string.format("FIMLoom could not start a completion request: %s", tostring(handle_or_error)),
+      "warn",
+      { force = record.manual }
+    )
+    return false, tostring(handle_or_error)
+  end
+
+  record.handle = handle_or_error
+  return true
+end
+
+local function preload_model()
+  if active_preload then
+    return true
+  end
+
+  local preload = { handle = nil }
+  active_preload = preload
+  local ok, handle_or_error = pcall(dependencies.providers.preload, runtime_config, function(result)
+    vim.schedule(function()
+      if active_preload ~= preload then
+        return
+      end
+      active_preload = nil
+
+      local current = active_request
+      if not current or not current.waiting_for_model then
+        return
+      end
+      if not result or not result.ok then
+        finish_request(current.id, current.context, result)
+        return
+      end
+      dispatch_request(current)
+    end)
+  end)
+
+  if not ok then
+    active_preload = nil
+    return false, tostring(handle_or_error)
+  end
+
+  preload.handle = handle_or_error
+  return true
+end
+
 local function request_completion(manual)
   if not runtime_config or not state.is_enabled() then
     return false, "FIMLoom is not enabled"
@@ -132,41 +215,32 @@ local function request_completion(manual)
     return false, capture_error
   end
 
-  local request_id = state.next_request_id()
   local record = {
-    id = request_id,
+    id = state.next_request_id(),
     context = captured,
     handle = nil,
     manual = manual == true,
+    waiting_for_model = runtime_config.provider == "ollama"
+      and type(dependencies.providers.preload) == "function",
   }
   active_request = record
 
-  local ok, handle_or_error = pcall(
-    dependencies.providers.complete,
-    captured,
-    runtime_config,
-    function(response)
-      vim.schedule(function()
-        finish_request(request_id, captured, response)
-      end)
-    end
-  )
-
-  if not ok then
-    if active_request == record then
+  if record.waiting_for_model then
+    local ok, preload_error = preload_model()
+    if not ok then
       active_request = nil
+      log.notify(
+        "completion:preload",
+        string.format("FIMLoom could not load the Ollama model: %s", preload_error),
+        "warn",
+        { force = record.manual }
+      )
+      return false, preload_error
     end
-    log.notify(
-      "completion:start",
-      string.format("FIMLoom could not start a completion request: %s", tostring(handle_or_error)),
-      "warn",
-      { force = manual == true }
-    )
-    return false, tostring(handle_or_error)
+    return true
   end
 
-  record.handle = handle_or_error
-  return true
+  return dispatch_request(record)
 end
 
 local function schedule_completion()
@@ -432,6 +506,7 @@ end
 ---Tear down completion hooks and pending work. Safe to call repeatedly.
 function M.shutdown()
   M.dismiss()
+  cancel_preload()
   remove_mappings()
 
   if augroup then

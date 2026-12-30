@@ -5,7 +5,7 @@
 
 vimUtils.buildVimPlugin {
   pname = "fimloom-nvim";
-  version = "unstable-3d538fe-dirty";
+  version = "0.2.1-unstable-2026-12-30";
 
   src = lib.fileset.toSource {
     root = ../.;
