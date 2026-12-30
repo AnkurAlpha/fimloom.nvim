@@ -25,6 +25,12 @@ local function validate_context(context)
   end
 end
 
+local function validate_model(config)
+  if type(config.model) ~= "string" or config.model:match("^%s*$") then
+    error("fimloom.providers.ollama: model must be configured before requesting completion", 3)
+  end
+end
+
 ---Build an Ollama model-discovery request used as a readiness check.
 ---@param config table
 ---@return table
@@ -35,6 +41,21 @@ function M.health_request(config)
   return request
 end
 
+---Build an empty request that loads the model without sending editor text.
+---@param config table
+---@return table
+function M.preload_request(config)
+  validate_model(config)
+
+  local request = transport_options(config)
+  request.method = "POST"
+  request.url = config.endpoint .. "/api/generate"
+  -- Loading a cold model can take longer than a normal completion request.
+  request.request_timeout_ms = math.max(request.request_timeout_ms, 120000)
+  request.body = { model = config.model, stream = false }
+  return request
+end
+
 ---Build a non-streaming Ollama fill-in-the-middle request.
 ---@param context table
 ---@param config table
@@ -42,9 +63,7 @@ end
 function M.completion_request(context, config)
   validate_context(context)
 
-  if type(config.model) ~= "string" or config.model:match("^%s*$") then
-    error("fimloom.providers.ollama: model must be configured before requesting completion", 2)
-  end
+  validate_model(config)
 
   local request = transport_options(config)
   request.method = "POST"

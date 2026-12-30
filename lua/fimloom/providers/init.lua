@@ -167,6 +167,32 @@ function M.health(config, callback)
   end)
 end
 
+---Load a configured model without sending editor context, when supported.
+---@param config table
+---@param callback fun(result: table)
+---@return table request
+function M.preload(config, callback)
+  validate_callback("preload", callback)
+  local provider = resolve_configured_provider(config, "preload")
+  if type(provider.preload_request) ~= "function" then
+    return failed_request(provider_error(provider, "model preloading is not supported"), callback)
+  end
+
+  local request, build_error = build_request(provider, "preload_request", config)
+  if not request then
+    return failed_request(provider_error(provider, build_error), callback)
+  end
+
+  return transport.request(request, function(response)
+    if not response.ok then
+      callback(response)
+      return
+    end
+
+    callback({ ok = true, provider = provider.name, status = response.status })
+  end)
+end
+
 ---Request a fill-in-the-middle completion from the configured provider.
 ---@param context table
 ---@param config table

@@ -155,6 +155,13 @@ Or let FIMLoom start Ollama when the endpoint is unhealthy: >lua
     }
 <
 
+On a completion request, FIMLoom first sends an empty model-load request to
+Ollama. Typing can cancel a stale completion without cancelling the model load;
+when loading finishes, only the newest valid context is sent. This repeats
+after an idle unload. The load request contains no editor text, has a timeout
+of at least 120 seconds, and never downloads a model. The first suggestion may
+take longer while Ollama loads the installed model.
+
 FIMLoom sends `think = false` for Ollama completions so reasoning text cannot
 become ghost text. Ollama FIM models must use a template containing
 `{{ .Suffix }}`.
@@ -400,7 +407,7 @@ TRANSPORT ~
     `curl` connection timeout.
 
 `transport.request_timeout_ms`
-    Whole-request timeout.
+    Whole-request timeout. Ollama model loads use at least 120 seconds.
 
 `transport.max_response_bytes`
     Maximum accepted HTTP response size.

@@ -13,6 +13,7 @@ require("tests.unit.context_spec")(harness)
 require("tests.unit.output_spec")(harness)
 require("tests.unit.render_spec")(harness)
 require("tests.unit.completion_spec")(harness)
+require("tests.unit.ollama_cold_start_spec")(harness)
 require("tests.unit.transport_spec")(harness)
 
 harness.run()

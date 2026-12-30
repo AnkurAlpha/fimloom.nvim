@@ -73,6 +73,64 @@ return function(t)
     })
   end)
 
+  t.test("Ollama model preload contains no editor text and permits a cold start", function()
+    local resolved = config.resolve({
+      provider = "ollama",
+      endpoint = "http://127.0.0.1:24680",
+      model = "qwen2.5-coder:7b",
+      transport = { request_timeout_ms = 15000 },
+    })
+    local request = ollama.preload_request(resolved)
+    t.assert_equal(request.method, "POST")
+    t.assert_equal(request.url, "http://127.0.0.1:24680/api/generate")
+    t.assert_deep_equal(request.body, { model = "qwen2.5-coder:7b", stream = false })
+    t.assert_equal(request.request_timeout_ms, 120000)
+
+    resolved.transport.request_timeout_ms = 180000
+    t.assert_equal(ollama.preload_request(resolved).request_timeout_ms, 180000)
+  end)
+
+  t.test("Ollama model preload uses the configured server over HTTP", function()
+    with_server(function(request)
+      if request.path == "/api/generate" then
+        return 200, vim.json.encode({ done = true })
+      end
+      return 404, vim.json.encode({ error = "not found" })
+    end, function(server)
+      local resolved = config.resolve({
+        provider = "ollama",
+        endpoint = server.url,
+        model = "local-coder",
+      })
+      local result = perform(function(callback)
+        return providers.preload(resolved, callback)
+      end)
+      t.assert_equal(result.ok, true)
+      t.assert_deep_equal(vim.json.decode(server.requests[1].body), {
+        model = "local-coder",
+        stream = false,
+      })
+    end)
+  end)
+
+  t.test("Ollama preload returns a server error when the model is unavailable", function()
+    with_server(function()
+      return 404, vim.json.encode({ error = "model not found" })
+    end, function(server)
+      local resolved = config.resolve({
+        provider = "ollama",
+        endpoint = server.url,
+        model = "missing-model",
+      })
+      local result = perform(function(callback)
+        return providers.preload(resolved, callback)
+      end)
+      t.assert_equal(result.ok, false)
+      t.assert_equal(result.status, 404)
+      t.assert_equal(result.error.kind, "http")
+    end)
+  end)
+
   t.test("llama.cpp maps FIM context and generation settings to /infill", function()
     local resolved = config.resolve({
       provider = "llamacpp",

@@ -408,6 +408,15 @@ existing service to become ready instead of starting a second process. Only an
 unreachable endpoint can trigger the configured command, which is then polled
 until ready.
 
+When an Ollama completion is requested, FIMLoom first asks Ollama to load the
+configured model using an empty request. The load continues while typing
+replaces older completion requests; after it finishes, only the latest valid
+context is sent. This also works after Ollama unloads an idle model. The first
+suggestion can take longer while model weights are loaded. The empty request
+contains the model name but no editor text and uses a timeout of at least 120
+seconds. Ollama must already have the model installed; FIMLoom does not download
+models or stop an externally managed server.
+
 Ollama completion requests set `think = false` so reasoning text cannot become
 inline code. The model must still expose fill-in-the-middle support through an
 Ollama template containing `{{ .Suffix }}`.
@@ -629,7 +638,7 @@ require("fimloom").setup({
 | `ui.suggestion.italic` | Whether the plugin-provided suggestion highlight is italic. |
 | `ui.suggestion_hl` | Optional highlight group to link `FIMLoomSuggestion` to; when set, this takes precedence over `ui.suggestion`. |
 | `transport.connect_timeout_ms` | `curl` connection timeout. |
-| `transport.request_timeout_ms` | Whole-request timeout. |
+| `transport.request_timeout_ms` | Whole-request timeout. Ollama model preloads use at least 120 seconds. |
 | `transport.max_response_bytes` | Maximum accepted HTTP response size. |
 | `server.auto_start` | Start `server.command` only when the initial health probe gets no HTTP response. Requires a command when true. |
 | `server.auto_stop` | Stop an owned server on normal `VimLeavePre`; false starts the job detached. |
